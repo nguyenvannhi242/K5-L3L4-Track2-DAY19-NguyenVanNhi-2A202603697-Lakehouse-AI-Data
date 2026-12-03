@@ -121,8 +121,7 @@ def _load_corpus_with_hashes(filename: str) -> List[Dict[str, Any]]:
 # MILESTONE 2 (Core · 15m): Direct Path (Read-Only) vs. Catalog Read/Write
 # =============================================================================
 def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 3: Contrast reading directly by file path (read-only) vs. reading & writing
-    atomically through LocalIcebergCatalog.
+    """Verify read-only metadata access and a successful catalog commit.
 
     Expected return keys:
         - direct_read_count: int
@@ -130,12 +129,33 @@ def run_direct_vs_catalog_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
         - catalog_count_after_write: int
         - catalog_snapshot_advanced: bool
     """
-    _ = warehouse_dir
+    base_dir = Path(warehouse_dir) if warehouse_dir is not None else Path(tempfile.mkdtemp(prefix="lab19_m2_"))
+    catalog = LocalIcebergCatalog(base_dir)
+    table_name = "logix.policy_chunks"
+    table = catalog.create_table(table_name)
+    snap_before, _ = table.append_rows(_load_corpus_with_hashes("logix_corpus_v1.json"))
+
+    direct_reader = DirectPathTableReader(table.metadata_path)
+    direct_rows = direct_reader.read_rows()
+    extra_text = "Additional policy chunk for the catalog write drill."
+    extra_chunk = {
+        "chunk_id": "CHUNK-CATALOG-01",
+        "text": extra_text,
+        "chunk_hash": compute_chunk_hash(extra_text),
+    }
+    direct_write_blocked = False
+    try:
+        direct_reader.write_rows([extra_chunk])
+    except PermissionError:
+        direct_write_blocked = True
+
+    catalog_table = catalog.load_table(table_name)
+    snap_after, _ = catalog_table.append_rows([extra_chunk])
     return {
-        "direct_read_count": 0,
-        "direct_write_blocked": False,
-        "catalog_count_after_write": 0,
-        "catalog_snapshot_advanced": False,
+        "direct_read_count": len(direct_rows),
+        "direct_write_blocked": direct_write_blocked,
+        "catalog_count_after_write": len(catalog_table.read_rows()),
+        "catalog_snapshot_advanced": snap_after > snap_before,
     }
 
 
