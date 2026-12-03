@@ -324,17 +324,24 @@ def run_partition_pruning_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
 # STRETCH S1 (Bonus / Integrated): Iceberg v2 -> v3 Upgrade Drill (Puffin DV + _row_id)
 # =============================================================================
 def run_v2_to_v3_upgrade_drill(warehouse_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """TODO 7: Start with a format-version=2 table, commit snap_v2, upgrade to format-version=3,
-    perform a logical delete (writing a JSON sidecar simulating a deletion vector) creating snap_v3,
-    and verify Time Travel works across BOTH v2 and v3 snapshots.
-    """
-    _ = warehouse_dir
+    """Compare snapshots before and after a v3 deletion and inspect its sidecar."""
+    base_dir = Path(warehouse_dir) if warehouse_dir is not None else Path(tempfile.mkdtemp(prefix="lab19_s1_"))
+    catalog = LocalIcebergCatalog(base_dir)
+    table = catalog.create_table("logix.policy_v2_to_v3", format_version=2)
+    snap_v2, _ = table.append_rows(_load_corpus_with_hashes("logix_corpus_v1.json"))
+
+    table.upgrade_to_v3()
+    snap_v3 = table.logical_delete(["CHUNK-SLA-04B"])
+    v2_rows = table.read_rows(snapshot_id=snap_v2)
+    v3_rows = table.read_rows(snapshot_id=snap_v3)
+    sidecar_dir = table.table_dir / "puffin"
+
     return {
-        "format_version_after_upgrade": 2,
-        "v2_snapshot_count": 0,
-        "v3_snapshot_count": 0,
-        "puffin_dv_created": False,
-        "row_ids_present": False,
+        "format_version_after_upgrade": table.format_version,
+        "v2_snapshot_count": len(v2_rows),
+        "v3_snapshot_count": len(v3_rows),
+        "puffin_dv_created": any(path.is_file() for path in sidecar_dir.glob("dv-*.json")),
+        "row_ids_present": bool(v3_rows) and all(isinstance(row.get("_row_id"), int) for row in v3_rows),
     }
 
 
