@@ -225,14 +225,32 @@ def reembed_incremental(
     model_id: str,
     dimension: int,
 ) -> List[Dict[str, Any]]:
-    """TODO 5: Incrementally embed ONLY chunks whose composite key
-    `(chunk_hash, model_id, dimension)` does not yet exist in `existing_embeddings`.
+    """Preserve existing rows and embed each missing content, model, and dimension key."""
+    embeddings = list(existing_embeddings)
+    seen_keys = {
+        (str(row["chunk_hash"]), str(row["model_id"]), int(row["dimension"]))
+        for row in existing_embeddings
+    }
+    model = str(model_id)
+    dimensions = int(dimension)
 
-    CRITICAL: Preserve ALL prior rows in `existing_embeddings` so old and new vectors
-    coexist on separate rows during model/dimension cutover!
-    """
-    _ = (chunks, existing_embeddings, embedder, model_id, dimension)
-    return []
+    for chunk in chunks:
+        text = chunk["text"]
+        chunk_hash = str(chunk.get("chunk_hash") or compute_chunk_hash(text))
+        key = (chunk_hash, model, dimensions)
+        if key in seen_keys:
+            continue
+
+        vector = embedder.embed(text, dimension=dimensions)
+        embeddings.append({
+            "chunk_hash": chunk_hash,
+            "model_id": model,
+            "dimension": dimensions,
+            "vector": vector,
+        })
+        seen_keys.add(key)
+
+    return embeddings
 
 
 def run_hash_keyed_reembed_drill() -> Dict[str, Any]:
